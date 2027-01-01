@@ -1,5 +1,8 @@
 #include "rtc_peerconnection_factory_impl.h"
 
+#include "passthrough_audio_encoder.h"
+#include "passthrough_video_encoder.h"
+
 #include "api/audio_codecs/builtin_audio_decoder_factory.h"
 #include "api/audio_codecs/builtin_audio_encoder_factory.h"
 #include "api/audio/create_audio_device_module.h"
@@ -94,19 +97,37 @@ bool RTCPeerConnectionFactoryImpl::Initialize() {
   }
 
   if (!rtc_peerconnection_factory_) {
+    std::unique_ptr<webrtc::VideoEncoderFactory> video_encoder_factory;
+#if defined(USE_INTEL_MEDIA_SDK)
+    video_encoder_factory = CreateIntelVideoEncoderFactory();
+#elif defined(WEBRTC_WIN) && defined(RTC_ENABLE_H265)
+    video_encoder_factory = webrtc::CreateWmfH265EncoderFactory(
+        webrtc::CreateBuiltinVideoEncoderFactory());
+#else
+    video_encoder_factory = webrtc::CreateBuiltinVideoEncoderFactory();
+#endif
+    // The wrapper decides per stream whether to pass encoded H.264 frames
+    // through or hand the stream to the wrapped encoder.
+    video_encoder_factory = std::make_unique<PassthroughVideoEncoderFactory>(
+        std::move(video_encoder_factory));
+
+    // Opus streams whose PCM carries relayed packets are passed through;
+    // everything else is encoded by the wrapped factory.
+    webrtc::scoped_refptr<webrtc::AudioEncoderFactory> audio_encoder_factory =
+        webrtc::make_ref_counted<PassthroughAudioEncoderFactory>(
+            webrtc::CreateBuiltinAudioEncoderFactory());
+
     rtc_peerconnection_factory_ = CreatePeerConnectionFactory(
         network_thread_.get(), worker_thread_.get(), signaling_thread_.get(),
-        audio_device_module_, webrtc::CreateBuiltinAudioEncoderFactory(),
+        audio_device_module_, std::move(audio_encoder_factory),
         webrtc::CreateBuiltinAudioDecoderFactory(),
+        std::move(video_encoder_factory),
 #if defined(USE_INTEL_MEDIA_SDK)
-        CreateIntelVideoEncoderFactory(), CreateIntelVideoDecoderFactory(),
+        CreateIntelVideoDecoderFactory(),
 #elif defined(WEBRTC_WIN) && defined(RTC_ENABLE_H265)
-        webrtc::CreateWmfH265EncoderFactory(
-            webrtc::CreateBuiltinVideoEncoderFactory()),
         webrtc::CreateWmfH265DecoderFactory(
             webrtc::CreateBuiltinVideoDecoderFactory()),
 #else
-        webrtc::CreateBuiltinVideoEncoderFactory(),
         webrtc::CreateBuiltinVideoDecoderFactory(),
 #endif
         nullptr, audio_processing_impl_->GetAudioProcessing(), nullptr,

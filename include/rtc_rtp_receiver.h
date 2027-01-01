@@ -23,6 +23,40 @@ class RTCRtpReceiverObserver {
   virtual ~RTCRtpReceiverObserver() {}
 };
 
+// Receives encoded video frames from an RTCRtpReceiver without decoding them.
+// H.264 frames are Annex B. `data` is only valid for the duration of the
+// callback. A receiver can have only one frame transformer, so this cannot be
+// used together with E2EE on the same receiver.
+//
+// The callback runs on WebRTC's network thread and must not call
+// SetEncodedVideoFrameObserver synchronously, because detaching waits for an
+// in-flight callback to finish.
+class RTCEncodedVideoFrameObserver {
+ public:
+  virtual void OnEncodedVideoFrame(const uint8_t* data, size_t size,
+                                   RTCEncodedVideoCodec codec,
+                                   bool is_key_frame, int width, int height,
+                                   uint32_t rtp_timestamp) = 0;
+
+ protected:
+  virtual ~RTCEncodedVideoFrameObserver() {}
+};
+
+// Receives encoded audio frames from an RTCRtpReceiver without decoding them.
+// `data` and `mime_type` (for example "audio/opus") are only valid for the
+// duration of the callback. The receiver does not play the stream while an
+// observer is set. The callback runs on WebRTC's network thread and must not
+// call SetEncodedAudioFrameObserver synchronously.
+class RTCEncodedAudioFrameObserver {
+ public:
+  virtual void OnEncodedAudioFrame(const uint8_t* data, size_t size,
+                                   const char* mime_type,
+                                   uint32_t rtp_timestamp) = 0;
+
+ protected:
+  virtual ~RTCEncodedAudioFrameObserver() {}
+};
+
 class RTCRtpReceiver : public RefCountInterface {
  public:
   virtual scoped_refptr<RTCMediaTrack> track() const = 0;
@@ -44,6 +78,40 @@ class RTCRtpReceiver : public RefCountInterface {
   virtual void SetObserver(RTCRtpReceiverObserver* observer) = 0;
 
   virtual void SetJitterBufferMinimumDelay(double delay_seconds) = 0;
+
+  // Installs `observer` between the depacketizer and the decoder. While it is
+  // set the receiver does not deliver frames to the decoder, so the observer
+  // must forward or consume them. Pass nullptr to detach it; detaching waits
+  // for an in-flight observer callback to finish. Only H.264 frames are
+  // delivered to the observer.
+  //
+  // WebRTC supports one frame transformer per receiver. Installing this one
+  // replaces (and is replaced by) the E2EE receiver transformer.
+  virtual void SetEncodedVideoFrameObserver(
+      RTCEncodedVideoFrameObserver* observer) = 0;
+
+  // Installs `observer` between the depacketizer and the decoder. While it is
+  // set the receiver does not play the stream, so the observer must forward or
+  // consume the frames. Pass nullptr to detach it; detaching waits for an
+  // in-flight observer callback to finish. Only Opus audio frames are
+  // delivered to the observer.
+  //
+  // Like the video observer, this replaces (and is replaced by) the E2EE
+  // receiver transformer.
+  virtual void SetEncodedAudioFrameObserver(
+      RTCEncodedAudioFrameObserver* observer) = 0;
+
+  // Asks the sender for a key frame. The current WebRTC API at this milestone
+  // does not expose the PLI path, so implementations are best effort.
+  virtual void RequestKeyFrame() = 0;
+
+  // While an encoded video frame observer is set, also forward every video
+  // frame to the receiver's decoder after the observer has seen it. This is
+  // how a receiver fed by an encoded relay can still render its own media
+  // track without building a second decoder. Decoding is off by default and
+  // costs CPU for every frame. It does not change the frames handed to the
+  // observer: the observer callback runs first either way.
+  virtual void SetEncodedVideoFrameDecodingEnabled(bool enabled) = 0;
 
   // virtual Vector<RtpSource> GetSources() const = 0;
 

@@ -3,9 +3,11 @@
 
 #include "api/media_types.h"
 #include "api/rtp_receiver_interface.h"
+#include "encoded_frame_transformer.h"
 #include "rtc_rtp_receiver.h"
 
 namespace libwebrtc {
+
 class RTCRtpReceiverImpl : public RTCRtpReceiver,
                            webrtc::RtpReceiverObserverInterface {
  public:
@@ -23,11 +25,22 @@ class RTCRtpReceiverImpl : public RTCRtpReceiver,
       scoped_refptr<RTCRtpParameters> parameters) override;
   virtual void SetObserver(RTCRtpReceiverObserver* observer) override;
   virtual void SetJitterBufferMinimumDelay(double delay_seconds) override;
+  virtual void SetEncodedVideoFrameObserver(
+      RTCEncodedVideoFrameObserver* observer) override;
+  virtual void SetEncodedAudioFrameObserver(
+      RTCEncodedAudioFrameObserver* observer) override;
+  virtual void RequestKeyFrame() override;
+  virtual void SetEncodedVideoFrameDecodingEnabled(bool enabled) override;
   webrtc::scoped_refptr<webrtc::RtpReceiverInterface> rtp_receiver();
 
  private:
   webrtc::scoped_refptr<webrtc::RtpReceiverInterface> rtp_receiver_;
   RTCRtpReceiverObserver* observer_;
+  webrtc::scoped_refptr<EncodedFrameTransformer> encoded_frame_transformer_;
+  // Saved because SetEncodedVideoFrameDecodingEnabled may run before the
+  // transformer exists. Only the platform thread touches this one; the copy
+  // inside the transformer carries the switch across threads.
+  bool decode_video_frames_ = false;
 
   virtual void OnFirstPacketReceived(webrtc::MediaType media_type) override;
 

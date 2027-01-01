@@ -9,6 +9,14 @@ possible supported platforms
 - [x] Linux (x86,x64)
 - [x] Embedded Linux (armv7, arm64)
 
+## Encoded relay fork
+
+The `feat/obs-whip-input` branch carries the encoded relay changes used by the
+flutter-webrtc OBS WHIP input PoC (Linux x64, H.264 video and Opus audio
+passthrough) and publishes a prebuilt Linux x64 library from this repository's
+releases. See [docs/encoded-relay.md](docs/encoded-relay.md) for the change
+list, build scripts, and release layout.
+
 ## Note
 
 Use the https://github.com/webrtc-sdk/webrtc.git branch m144_release to compile.

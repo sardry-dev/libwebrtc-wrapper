@@ -1,7 +1,9 @@
 #ifndef LIB_WEBRTC_VIDEO_SOURCE_IMPL_HXX
 #define LIB_WEBRTC_VIDEO_SOURCE_IMPL_HXX
 
+#include <cstdint>
 #include <memory>
+#include <mutex>
 
 #include "api/media_stream_interface.h"
 #include "media/base/video_broadcaster.h"
@@ -54,6 +56,22 @@ class RTCVideoSourceImpl : public RTCVideoSource {
   // Runs the processors.
   webrtc::internal::VideoCapturer* processing_capturer_ = nullptr;
   SourceType type_ = SourceType::kPlatformDevice;
+
+  // State for deriving a strictly increasing NTP timestamp from the sender's
+  // 90 kHz RTP timestamps (encoded relay frames). The anchor plus unwrapped
+  // cumulative ticks keeps the NTP clock at the sender's rate without per-frame
+  // rounding drift. Frames without an RTP timestamp keep the plain capture-time
+  // behavior.
+  std::mutex ntp_mutex_;
+  bool has_ntp_anchor_ = false;
+  int64_t base_ntp_ms_ = 0;
+  uint32_t last_rtp_timestamp_ = 0;
+  uint64_t total_rtp_ticks_ = 0;
+  int64_t last_ntp_ms_ = 0;
+  uint64_t next_encoded_sequence_ = 0;
+  uint64_t ts_backward_count_ = 0;
+  uint64_t ts_large_gap_count_ = 0;
+  uint64_t ts_clamp_1ms_count_ = 0;
 };
 }  // namespace libwebrtc
 

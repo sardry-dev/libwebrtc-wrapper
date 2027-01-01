@@ -1,0 +1,41 @@
+{
+  "artifact_tag": "m150.7871.09-p21",
+  "base_version": "m150.7871.09",
+  "wrapper_base_commit": "584149477d9c9232fc4ea47229d88a69e8201d10",
+  "repositories": {
+    "webrtc": {
+      "url": "https://github.com/webrtc-sdk/webrtc",
+      "commit": "bcc1cac333ec91dde4fbc7ae5bc92008ed76c85e"
+    },
+    "webrtc_build": {
+      "url": "https://github.com/webrtc-sdk/webrtc-build",
+      "commit": "3029d2c10199bdef1bd53d3942766bf6a26bc4f8"
+    }
+  },
+  "gn_args": [
+    "target_os=\"linux\"",
+    "target_cpu=\"x64\"",
+    "is_debug=false",
+    "symbol_level=0",
+    "use_custom_libcxx=true",
+    "use_custom_libcxx_for_host=true",
+    "use_clang_modules=false",
+    "treat_warnings_as_errors=false",
+    "use_llvm_libatomic=false",
+    "rtc_include_tests=false",
+    "rtc_build_tools=false",
+    "rtc_build_examples=false",
+    "is_component_build=false",
+    "enable_stripping=true",
+    "enable_iterator_debugging=false",
+    "rtc_use_h264=true",
+    "ffmpeg_branding=\"Chrome\"",
+    "rtc_use_pipewire=true",
+    "rtc_use_x11=true",
+    "rtc_libvpx_build_vp9=true",
+    "use_rtti=true",
+    "rtc_enable_protobuf=false",
+    "enable_libaom=false",
+    "rtc_use_h265=false"
+  ]
+}

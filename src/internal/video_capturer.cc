@@ -24,6 +24,15 @@ VideoCapturer::VideoCapturer() = default;
 VideoCapturer::~VideoCapturer() = default;
 
 void VideoCapturer::OnFrame(const VideoFrame& frame) {
+  // Encoded relay frames are kNative and have no I420 representation. The
+  // adapter would call ToI420() on them and scale them, which would both crash
+  // on nullptr and corrupt the encoded stream, so forward them untouched.
+  if (frame.video_frame_buffer()->type() ==
+      webrtc::VideoFrameBuffer::Type::kNative) {
+    DeliverFrame(frame);
+    return;
+  }
+
   int cropped_width = 0;
   int cropped_height = 0;
   int out_width = 0;
@@ -77,6 +86,11 @@ bool VideoCapturer::ApplyProcessors(VideoFrame& frame) {
   // Process() call before the caller can free the processor.
   MutexLock lock(&processors_lock_);
   if (processors_.empty()) {
+    return true;
+  }
+  if (frame.video_frame_buffer()->type() ==
+      webrtc::VideoFrameBuffer::Type::kNative) {
+    // Processors operate on I420 frames; leave encoded frames untouched.
     return true;
   }
 

@@ -22,6 +22,7 @@
 #include "modules/desktop_capture/desktop_capture_options.h"
 #include "modules/desktop_capture/desktop_capturer.h"
 #include "modules/desktop_capture/desktop_frame.h"
+#include "rtc_base/synchronization/mutex.h"
 #include "rtc_base/thread.h"
 #include "rtc_desktop_capturer_impl.h"
 #include "rtc_desktop_media_list.h"
@@ -51,6 +52,7 @@ class MediaSourceImpl : public MediaSource {
 
   // Returns the thumbnail of the source, jpeg format.
   portable::vector<unsigned char> thumbnail() const override {
+    webrtc::MutexLock lock(&thumbnail_mutex_);
     return thumbnail_;
   }
 
@@ -62,6 +64,7 @@ class MediaSourceImpl : public MediaSource {
                          std::unique_ptr<webrtc::DesktopFrame> frame);
 
  private:
+  mutable webrtc::Mutex thumbnail_mutex_;
   std::vector<unsigned char> thumbnail_;
   webrtc::scoped_refptr<webrtc::I420Buffer> i420_buffer_;
   RTCDesktopMediaListImpl* mediaList_;

@@ -1,6 +1,7 @@
 #ifndef LIB_WEBRTC_HXX
 #define LIB_WEBRTC_HXX
 
+#include "rtc_encoded_relay_control.h"
 #include "rtc_peerconnection_factory.h"
 #include "rtc_types.h"
 

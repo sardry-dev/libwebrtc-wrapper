@@ -1,6 +1,9 @@
 #include "rtc_video_frame_impl.h"
 
+#include "api/make_ref_counted.h"
 #include "api/video/i420_buffer.h"
+#include "common_video/h264/h264_common.h"
+#include "common_video/h264/sps_parser.h"
 #include "libyuv/convert_argb.h"
 #include "libyuv/convert_from.h"
 #include "rtc_base/checks.h"
@@ -22,6 +25,10 @@ scoped_refptr<RTCVideoFrame> VideoFrameBufferImpl::Copy() {
   scoped_refptr<VideoFrameBufferImpl> frame =
       scoped_refptr<VideoFrameBufferImpl>(
           new RefCountedObject<VideoFrameBufferImpl>(buffer_));
+  frame->rtp_timestamp_ = rtp_timestamp_;
+  frame->has_rtp_timestamp_ = has_rtp_timestamp_;
+  frame->rotation_ = rotation_;
+  frame->timestamp_us_ = timestamp_us_;
   return frame;
 }
 
@@ -29,35 +36,60 @@ int VideoFrameBufferImpl::width() const { return buffer_->width(); }
 
 int VideoFrameBufferImpl::height() const { return buffer_->height(); }
 
+bool VideoFrameBufferImpl::is_encoded() const {
+  return buffer_->type() == webrtc::VideoFrameBuffer::Type::kNative;
+}
+
+void VideoFrameBufferImpl::SetKeyFrameRequestCallback(
+    scoped_refptr<RTCKeyFrameRequestSink> sink) {
+  auto* encoded = dynamic_cast<EncodedVideoFrameBuffer*>(buffer_.get());
+  if (encoded) {
+    encoded->SetKeyFrameRequestCallback(std::move(sink));
+  }
+}
+
 const uint8_t* VideoFrameBufferImpl::DataY() const {
-  return buffer_->GetI420()->DataY();
+  const webrtc::I420BufferInterface* i420 = buffer_->GetI420();
+  return i420 ? i420->DataY() : nullptr;
 }
 
 const uint8_t* VideoFrameBufferImpl::DataU() const {
-  return buffer_->GetI420()->DataU();
+  const webrtc::I420BufferInterface* i420 = buffer_->GetI420();
+  return i420 ? i420->DataU() : nullptr;
 }
 
 const uint8_t* VideoFrameBufferImpl::DataV() const {
-  return buffer_->GetI420()->DataV();
+  const webrtc::I420BufferInterface* i420 = buffer_->GetI420();
+  return i420 ? i420->DataV() : nullptr;
 }
 
 int VideoFrameBufferImpl::StrideY() const {
-  return buffer_->GetI420()->StrideY();
+  const webrtc::I420BufferInterface* i420 = buffer_->GetI420();
+  return i420 ? i420->StrideY() : 0;
 }
 
 int VideoFrameBufferImpl::StrideU() const {
-  return buffer_->GetI420()->StrideU();
+  const webrtc::I420BufferInterface* i420 = buffer_->GetI420();
+  return i420 ? i420->StrideU() : 0;
 }
 
 int VideoFrameBufferImpl::StrideV() const {
-  return buffer_->GetI420()->StrideV();
+  const webrtc::I420BufferInterface* i420 = buffer_->GetI420();
+  return i420 ? i420->StrideV() : 0;
 }
 
 int VideoFrameBufferImpl::ConvertToARGB(Type type, uint8_t* dst_buffer,
                                         int dst_stride, int dest_width,
                                         int dest_height) {
+  if (is_encoded()) {
+    return -1;
+  }
+  const webrtc::I420BufferInterface* i420_interface = buffer_->GetI420();
+  if (!i420_interface) {
+    return -1;
+  }
   webrtc::scoped_refptr<webrtc::I420Buffer> i420 =
-      webrtc::I420Buffer::Rotate(*buffer_.get(), rotation_);
+      webrtc::I420Buffer::Rotate(*i420_interface, rotation_);
 
   webrtc::scoped_refptr<webrtc::I420Buffer> dest =
       webrtc::I420Buffer::Create(dest_width, dest_height);
@@ -145,6 +177,67 @@ scoped_refptr<RTCVideoFrame> RTCVideoFrame::Create(
   scoped_refptr<VideoFrameBufferImpl> frame =
       scoped_refptr<VideoFrameBufferImpl>(
           new RefCountedObject<VideoFrameBufferImpl>(i420_buffer));
+  return frame;
+}
+
+scoped_refptr<RTCVideoFrame> RTCVideoFrame::CreateEncoded(
+    const uint8_t* data_ptr, size_t size, RTCEncodedVideoCodec codec,
+    int width, int height, bool is_key_frame, VideoRotation rotation,
+    uint32_t rtp_timestamp) {
+  if (data_ptr == nullptr || size == 0 ||
+      codec != RTCEncodedVideoCodec::kH264) {
+    return nullptr;
+  }
+
+  std::vector<uint8_t> data(data_ptr, data_ptr + size);
+  if (width <= 0 || height <= 0) {
+    const std::span<const uint8_t> span(data);
+    for (const webrtc::H264::NaluIndex& nalu :
+         webrtc::H264::FindNaluIndices(span)) {
+      if (nalu.payload_start_offset >= data.size() ||
+          webrtc::H264::ParseNaluType(data[nalu.payload_start_offset]) !=
+              webrtc::H264::kSps) {
+        continue;
+      }
+      const std::span<const uint8_t> sps(
+          data.data() + nalu.payload_start_offset, nalu.payload_size);
+      const std::optional<webrtc::SpsParser::SpsState> parsed =
+          webrtc::SpsParser::ParseSps(sps);
+      if (parsed) {
+        width = static_cast<int>(parsed->width);
+        height = static_cast<int>(parsed->height);
+        break;
+      }
+    }
+  }
+  if (width <= 0 || height <= 0) {
+    return nullptr;
+  }
+
+  webrtc::scoped_refptr<EncodedVideoFrameBuffer> buffer =
+      webrtc::make_ref_counted<EncodedVideoFrameBuffer>(
+          std::move(data), codec, width, height, is_key_frame);
+  webrtc::scoped_refptr<webrtc::VideoFrameBuffer> frame_buffer = buffer;
+  scoped_refptr<VideoFrameBufferImpl> frame =
+      scoped_refptr<VideoFrameBufferImpl>(
+          new RefCountedObject<VideoFrameBufferImpl>(frame_buffer));
+
+  switch (rotation) {
+    case RTCVideoFrame::kVideoRotation_90:
+      frame->set_rotation(webrtc::kVideoRotation_90);
+      break;
+    case RTCVideoFrame::kVideoRotation_180:
+      frame->set_rotation(webrtc::kVideoRotation_180);
+      break;
+    case RTCVideoFrame::kVideoRotation_270:
+      frame->set_rotation(webrtc::kVideoRotation_270);
+      break;
+    default:
+      frame->set_rotation(webrtc::kVideoRotation_0);
+      break;
+  }
+  frame->set_rtp_timestamp(rtp_timestamp);
+  frame->set_has_rtp_timestamp(true);
   return frame;
 }
 

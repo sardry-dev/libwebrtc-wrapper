@@ -84,12 +84,14 @@ rtc_shared_library("libwebrtc") {
     "include/rtc_data_packet_cryptor.h",
     "include/rtc_dtls_transport.h",
     "include/rtc_dtmf_sender.h",
+    "include/rtc_encoded_relay_control.h",
     "include/rtc_field_trials.h",
     "include/rtc_frame_cryptor.h",
     "include/rtc_ice_candidate.h",
     "include/rtc_media_stream.h",
     "include/rtc_media_track.h",
     "include/rtc_mediaconstraints.h",
+    "include/rtc_passthrough_audio.h",
     "include/rtc_peerconnection.h",
     "include/rtc_peerconnection_factory.h",
     "include/rtc_rtp_capabilities.h",
@@ -140,6 +142,13 @@ rtc_shared_library("libwebrtc") {
     "src/rtc_frame_cryptor_impl.h",
     "src/rtc_ice_candidate_impl.cc",
     "src/rtc_ice_candidate_impl.h",
+    "src/encoded_frame_transformer.cc",
+    "src/encoded_frame_transformer.h",
+    "src/encoded_relay_control.cc",
+    "src/passthrough_audio_encoder.cc",
+    "src/passthrough_audio_encoder.h",
+    "src/passthrough_video_encoder.cc",
+    "src/passthrough_video_encoder.h",
     "src/rtc_media_stream_impl.cc",
     "src/rtc_media_stream_impl.h",
     "src/rtc_mediaconstraints_impl.cc",
@@ -325,26 +334,109 @@ rtc_shared_library("libwebrtc") {
   }
 }
 
-rtc_test("libwebrtc_cpp_api_unittests") {
-  testonly = true
+# //test:test_support and //test:test_main only exist when WebRTC builds its
+# test support, so the wrapper unit tests have to stay out of the graph when
+# rtc_include_tests=false (the Linux release build in scripts/build_linux.py).
+if (rtc_include_tests) {
+  rtc_test("libwebrtc_cpp_api_unittests") {
+    testonly = true
 
-  sources = [
-     "test/field_trials.test.cc",
-     "test/peerconnection_factory.test.cc",
-     "test/rtp_parameters.test.cc",
-     "test/video_processor.test.cc",
-  ]
+    sources = [
+       "test/field_trials.test.cc",
+       "test/peerconnection_factory.test.cc",
+       "test/rtp_parameters.test.cc",
+       "test/video_processor.test.cc",
+    ]
 
-  if (is_clang) {
-    # See the comment in the "libwebrtc" target above.
-    suppressed_configs = [ "//build/config/clang:unsafe_buffers" ]
-    cflags = [ "-Wno-deprecated-declarations" ]
+    if (is_clang) {
+      # See the comment in the "libwebrtc" target above.
+      suppressed_configs = [ "//build/config/clang:unsafe_buffers" ]
+      cflags = [ "-Wno-deprecated-declarations" ]
+    }
+
+     deps = [
+      ":libwebrtc",
+      "//testing/gtest",
+      "//test:test_support",
+      "//test:test_main",
+    ]
   }
+}
 
-   deps = [
-    ":libwebrtc",
-    "//testing/gtest",
-    "//test:test_support",
-    "//test:test_main",
-  ]
+# Focused tests for the encoded relay internals. These compile the wrapper
+# sources under test directly so they do not depend on hidden symbols in
+# libwebrtc.so.
+if (rtc_include_tests && is_linux) {
+  rtc_test("libwebrtc_relay_unittests") {
+    testonly = true
+
+    include_dirs = [
+      ".",
+      "include",
+    ]
+
+    defines = [
+      "USE_LIBYUV",
+      "WEBRTC_INCLUDE_INTERNAL_AUDIO_DEVICE",
+      "RTC_DESKTOP_DEVICE",
+      "WEBRTC_LINUX",
+      "WEBRTC_POSIX",
+    ]
+
+    configs = [ ":gio" ]
+
+    sources = [
+      "test/desktop_thumbnail.test.cc",
+      "test/encoded_frame_transformer.test.cc",
+      "test/passthrough_audio_encoder.test.cc",
+      "test/passthrough_video_encoder.test.cc",
+      "src/encoded_frame_transformer.cc",
+      "src/encoded_frame_transformer.h",
+      "src/encoded_relay_control.cc",
+      "src/passthrough_audio_encoder.cc",
+      "src/passthrough_audio_encoder.h",
+      "src/passthrough_video_encoder.cc",
+      "src/passthrough_video_encoder.h",
+      "src/rtc_desktop_media_list_impl.cc",
+      "src/rtc_desktop_media_list_impl.h",
+      "src/internal/jpeg_util.cc",
+      "src/internal/jpeg_util.h",
+    ]
+
+    if (is_clang) {
+      suppressed_configs = [ "//build/config/clang:unsafe_buffers" ]
+      cflags = [ "-Wno-deprecated-declarations" ]
+    }
+
+    deps = [
+      "../api:create_peerconnection_factory",
+      "../api:field_trials",
+      "../api:libjingle_peerconnection_api",
+      "../api/audio_codecs:builtin_audio_decoder_factory",
+      "../api/audio_codecs:builtin_audio_encoder_factory",
+      "../api/crypto:frame_crypto_transformer",
+      "../api/video:video_frame",
+      "../api/video_codecs:builtin_video_decoder_factory",
+      "../api/video_codecs:builtin_video_encoder_factory",
+      "../common_video",
+      "../media:rtc_audio_video",
+      "../media:rtc_internal_video_codecs",
+      "../media:rtc_media",
+      "../media:rtc_media_base",
+      "../modules/audio_device:audio_device",
+      "../modules/audio_processing:api",
+      "../modules/audio_processing:audio_processing",
+      "../modules/desktop_capture",
+      "../modules/video_capture:video_capture_module",
+      "../pc:libjingle_peerconnection",
+      "../rtc_base:threading",
+      "//testing/gtest",
+      "//test:test_main",
+      "//test:test_support",
+      "//third_party/abseil-cpp/absl/memory",
+      "//third_party/boringssl:boringssl",
+      "//third_party/libjpeg_turbo:libjpeg",
+      "//third_party/libyuv",
+    ]
+  }
 }

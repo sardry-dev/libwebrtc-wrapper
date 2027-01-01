@@ -1,0 +1,134 @@
+name: libwebrtc build
+
+on:
+  push:
+    paths:
+      - 'VERSIONS'
+      - 'scripts/**'
+      - 'patches/**'
+      - 'include/**'
+      - 'src/**'
+      - 'test/**'
+      - 'BUILD.gn'
+      - '.github/workflows/libwebrtc-build.yml'
+  pull_request:
+    paths:
+      - 'VERSIONS'
+      - 'scripts/**'
+      - 'patches/**'
+      - 'include/**'
+      - 'src/**'
+      - 'test/**'
+      - 'BUILD.gn'
+      - '.github/workflows/libwebrtc-build.yml'
+  workflow_dispatch:
+    inputs:
+      republish:
+        description: 'Replace an existing release asset for artifact_tag'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build patched libwebrtc (Linux x64)
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+    outputs:
+      artifact_tag: ${{ steps.tag.outputs.artifact_tag }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc \
+            /opt/hostedtoolcache/CodeQL /usr/local/lib/android/sdk
+          docker image prune -af || true
+          df -h
+
+      - name: Install build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            binutils git ninja-build python3 rsync unzip xz-utils zstd
+
+      - name: Prepare work directory
+        run: |
+          sudo mkdir -p /mnt/libwebrtc-linux
+          sudo chown -R "$(id -u):$(id -g)" /mnt/libwebrtc-linux
+
+      - name: Resolve artifact tag
+        id: tag
+        run: |
+          set -euo pipefail
+          tag=$(python3 -c "import json; print(json.load(open('VERSIONS'))['artifact_tag'])")
+          echo "artifact_tag=$tag" >> "$GITHUB_OUTPUT"
+
+      - name: Check the patched public API
+        run: |
+          set -euo pipefail
+          python3 scripts/check_wrapper_api.py
+
+      - name: Build patched libwebrtc
+        run: |
+          set -euxo pipefail
+          python3 scripts/build_linux.py --work-dir /mnt/libwebrtc-linux
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: libwebrtc-linux-x64-release
+          path: /mnt/libwebrtc-linux/_package/libwebrtc-linux-x64-release.zip
+          if-no-files-found: error
+
+  publish:
+    name: Publish libwebrtc release (Linux x64)
+    needs: build
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'push' ||
+       (github.event_name == 'workflow_dispatch' && inputs.republish))
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: libwebrtc-linux-x64-release
+          path: dist
+
+      - name: Publish libwebrtc to release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPUBLISH: ${{ inputs.republish || 'false' }}
+        run: |
+          set -euxo pipefail
+          tag='${{ needs.build.outputs.artifact_tag }}'
+          asset_name='libwebrtc-linux-x64-release.zip'
+          asset="dist/$asset_name"
+          if [ ! -f "$asset" ]; then
+            echo "missing build artifact: $asset" >&2
+            exit 1
+          fi
+          if gh release view "$tag" >/dev/null 2>&1; then
+            if gh release view "$tag" --json assets --jq '.assets[].name' \
+                | grep -qx "$asset_name"; then
+              if [ "$REPUBLISH" != "true" ]; then
+                echo "release asset $tag/$asset_name already exists; refusing to overwrite (dispatch with republish=true to replace)" >&2
+                exit 1
+              fi
+              echo "republish requested: replacing $tag/$asset_name"
+              gh release upload "$tag" "$asset" --clobber
+              exit 0
+            fi
+          else
+            gh release create "$tag" --title "$tag" \
+              --notes "libwebrtc artifacts for $tag (built from ${GITHUB_SHA})"
+          fi
+          gh release upload "$tag" "$asset"

@@ -1,5 +1,6 @@
 #include "rtc_rtp_receiver_impl.h"
 
+#include "api/make_ref_counted.h"
 #include "base/refcountedobject.h"
 #include "rtc_audio_track_impl.h"
 #include "rtc_dtls_transport_impl.h"
@@ -8,6 +9,7 @@
 #include "rtc_video_track_impl.h"
 
 namespace libwebrtc {
+
 RTCRtpReceiverImpl::RTCRtpReceiverImpl(
     webrtc::scoped_refptr<webrtc::RtpReceiverInterface> rtp_receiver)
     : rtp_receiver_(rtp_receiver), observer_(nullptr) {}
@@ -90,6 +92,66 @@ void RTCRtpReceiverImpl::SetObserver(RTCRtpReceiverObserver* observer) {
 
 void RTCRtpReceiverImpl::SetJitterBufferMinimumDelay(double delay_seconds) {
   rtp_receiver_->SetJitterBufferMinimumDelay(delay_seconds);
+}
+
+void RTCRtpReceiverImpl::SetEncodedVideoFrameObserver(
+    RTCEncodedVideoFrameObserver* observer) {
+  if (!encoded_frame_transformer_.get()) {
+    if (observer == nullptr) {
+      return;
+    }
+    encoded_frame_transformer_ =
+        webrtc::make_ref_counted<EncodedFrameTransformer>();
+    // A preview flag set before any observer was attached takes effect here.
+    encoded_frame_transformer_->SetDecodeVideoFrames(decode_video_frames_);
+  }
+  encoded_frame_transformer_->SetVideoObserver(observer);
+  // WebRTC's SetFrameTransformer cannot uninstall a transformer: passing
+  // nullptr makes video and audio receivers construct a delegate around it and
+  // crash in Init(). Keep it installed and let EncodedFrameTransformer forward
+  // frames to the decoder while no observer is set.
+  if (encoded_frame_transformer_->HasObserver()) {
+    rtp_receiver_->SetFrameTransformer(encoded_frame_transformer_);
+  }
+}
+
+void RTCRtpReceiverImpl::SetEncodedAudioFrameObserver(
+    RTCEncodedAudioFrameObserver* observer) {
+  if (!encoded_frame_transformer_.get()) {
+    if (observer == nullptr) {
+      return;
+    }
+    encoded_frame_transformer_ =
+        webrtc::make_ref_counted<EncodedFrameTransformer>();
+    // A preview flag set before any observer was attached takes effect here.
+    encoded_frame_transformer_->SetDecodeVideoFrames(decode_video_frames_);
+  }
+  encoded_frame_transformer_->SetAudioObserver(observer);
+  if (encoded_frame_transformer_->HasObserver()) {
+    rtp_receiver_->SetFrameTransformer(encoded_frame_transformer_);
+  }
+}
+
+void RTCRtpReceiverImpl::RequestKeyFrame() {
+  webrtc::scoped_refptr<webrtc::MediaStreamTrackInterface> track =
+      rtp_receiver_->track();
+  if (!track.get() ||
+      track->kind() != webrtc::MediaStreamTrackInterface::kVideoKind) {
+    return;
+  }
+  auto* video_track = static_cast<webrtc::VideoTrackInterface*>(track.get());
+  if (video_track->GetSource() != nullptr) {
+    video_track->GetSource()->GenerateKeyFrame();
+  }
+}
+
+void RTCRtpReceiverImpl::SetEncodedVideoFrameDecodingEnabled(bool enabled) {
+  // Called from the platform thread. Transform() reads the transformer's copy
+  // from the network thread, protected by the transformer's mutex.
+  decode_video_frames_ = enabled;
+  if (encoded_frame_transformer_.get()) {
+    encoded_frame_transformer_->SetDecodeVideoFrames(enabled);
+  }
 }
 
 }  // namespace libwebrtc
